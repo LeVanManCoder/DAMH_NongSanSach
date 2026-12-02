@@ -112,7 +112,7 @@ function OrdersPage() {
             { signal: controller.signal },
           )
           setOrders(response.data.data)
-          setHasMore(Boolean(response.data.links?.next))
+          setHasMore(Boolean(response.data.next_page_url))
         }
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -142,7 +142,7 @@ function OrdersPage() {
       const response = await orderApi.getMyOrders({ page: nextPage })
       setOrders((current) => [...current, ...response.data.data])
       setPage(nextPage)
-      setHasMore(Boolean(response.data.links?.next))
+      setHasMore(Boolean(response.data.next_page_url))
     } catch (error) {
       setErrorMessage(error.response?.data?.message ?? 'Không tải thêm được đơn hàng.')
     } finally {

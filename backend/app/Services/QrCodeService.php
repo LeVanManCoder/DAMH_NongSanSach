@@ -24,7 +24,7 @@ class QrCodeService
         }
 
         $qrCode = $batch->qr_code ?: (string) Str::uuid();
-        $traceUrl = rtrim((string) config('app.url'), '/').'/api/trace/'.rawurlencode($qrCode);
+        $traceUrl = rtrim((string) config('app.frontend_url'), '/').'/trace/'.rawurlencode($qrCode);
         $path = 'qrcodes/batch-'.$batch->getKey().'.svg';
         $image = (string) QrCode::format('svg')
             ->size(300)

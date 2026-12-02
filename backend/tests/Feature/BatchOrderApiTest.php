@@ -204,7 +204,7 @@ class BatchOrderApiTest extends TestCase
         CartItem::query()->create([
             'user_id' => $customer->getKey(),
             'product_id' => $product->getKey(),
-            'so_luong' => '15.00',
+            'so_luong' => '10.00',
         ]);
 
         $orderId = $this->withToken($customerToken)
@@ -216,6 +216,8 @@ class BatchOrderApiTest extends TestCase
             ->assertCreated()
             ->json('data.id');
 
+        Batch::query()->where('ma_lo', 'LO-FEFO-02')->update(['so_luong_ton' => '5.00']);
+
         $this->withToken($salesToken)
             ->patchJson('/api/orders/'.$orderId.'/approve')
             ->assertUnprocessable()
@@ -225,7 +227,7 @@ class BatchOrderApiTest extends TestCase
             ]);
 
         $this->assertSame('3.00', Batch::query()->where('ma_lo', 'LO-FEFO-01')->value('so_luong_ton'));
-        $this->assertSame('10.00', Batch::query()->where('ma_lo', 'LO-FEFO-02')->value('so_luong_ton'));
+        $this->assertSame('5.00', Batch::query()->where('ma_lo', 'LO-FEFO-02')->value('so_luong_ton'));
         $this->assertDatabaseHas('orders', ['id' => $orderId, 'trang_thai' => 'cho_duyet']);
         $this->assertDatabaseHas('order_details', ['order_id' => $orderId, 'batch_id' => null]);
     }
@@ -302,6 +304,141 @@ class BatchOrderApiTest extends TestCase
             ->assertJsonPath('data.trang_thai', 'da_giao');
 
         $this->assertNotNull($order->refresh()->ngay_giao_thuc_te);
+    }
+
+    public function test_batch_index_serializes_dates_as_y_m_d(): void
+    {
+        $response = $this->withToken($this->tokenFor('farm_staff'))
+            ->getJson('/api/batches')
+            ->assertOk();
+
+        $batch = collect($response->json('data'))->firstWhere('ma_lo', 'LO-FEFO-01');
+        $this->assertNotNull($batch);
+        $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}$/', (string) $batch['ngay_thu_hoach']);
+        $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}$/', (string) $batch['ngay_het_han']);
+    }
+
+    public function test_orders_index_exposes_next_page_url_when_paginated(): void
+    {
+        $customer = User::query()->where('email', 'khach@nonglanh.vn')->firstOrFail();
+
+        for ($i = 1; $i <= 21; $i++) {
+            Order::query()->create([
+                'ma_don' => 'PAGE-TEST-'.$i,
+                'user_id' => $customer->getKey(),
+                'loai_don' => 'le',
+                'ten_nguoi_nhan' => 'Khách hàng',
+                'sdt_nguoi_nhan' => '0901234567',
+                'dia_chi_giao' => 'Địa chỉ kiểm thử',
+                'tong_tien_hang' => 10000,
+                'phi_van_chuyen' => 0,
+                'tong_thanh_toan' => 10000,
+                'trang_thai' => 'cho_duyet',
+            ]);
+        }
+
+        $response = $this->withToken($this->tokenFor('sales'))
+            ->getJson('/api/orders?page=1')
+            ->assertOk()
+            ->assertJsonCount(20, 'data');
+
+        $this->assertNotNull($response->json('next_page_url'));
+    }
+
+    public function test_creating_order_fails_with_422_and_keeps_cart_when_available_stock_is_insufficient(): void
+    {
+        $customerToken = $this->tokenFor('customer');
+        $product = Product::query()->where('slug', 'ca-chua-huu-co-fefo-test')->firstOrFail();
+
+        $this->withToken($customerToken)->postJson('/api/cart', [
+            'product_id' => $product->getKey(),
+            'so_luong' => '10.00',
+        ])->assertCreated();
+
+        // Reduce available stock after item is already in cart
+        Batch::query()->where('ma_lo', 'LO-FEFO-02')->update(['so_luong_ton' => '5.00']);
+        $initialOrderCount = Order::query()->count();
+
+        $this->withToken($customerToken)->postJson('/api/orders', [
+            'ten_nguoi_nhan' => 'Nguyễn Thị Mai',
+            'sdt_nguoi_nhan' => '0901234567',
+            'dia_chi_giao' => '12 Đường Hoa, Đà Lạt',
+        ])->assertUnprocessable()
+            ->assertJsonPath('status', 'error')
+            ->assertJsonPath('message', 'Số lượng tồn kho không đủ');
+
+        $this->assertSame(1, CartItem::query()->count());
+        $this->assertSame($initialOrderCount, Order::query()->count());
+    }
+
+    public function test_sales_cannot_manually_approve_order_with_pending_payment(): void
+    {
+        $customerToken = $this->tokenFor('customer');
+        $product = Product::query()->where('slug', 'ca-chua-huu-co-fefo-test')->firstOrFail();
+
+        $this->withToken($customerToken)->postJson('/api/cart', [
+            'product_id' => $product->getKey(),
+            'so_luong' => '2.00',
+        ])->assertCreated();
+
+        $orderId = $this->withToken($customerToken)->postJson('/api/orders', [
+            'ten_nguoi_nhan' => 'Nguyễn Thị Mai',
+            'sdt_nguoi_nhan' => '0901234567',
+            'dia_chi_giao' => '12 Đường Hoa, Đà Lạt',
+        ])->assertCreated()->json('data.id');
+
+        $this->withToken($customerToken)->postJson('/api/payments/create', [
+            'order_id' => $orderId,
+            'phuong_thuc' => 'momo',
+        ])->assertCreated();
+
+        $this->withToken($this->tokenFor('sales'))
+            ->patchJson('/api/orders/'.$orderId.'/approve')
+            ->assertStatus(409);
+    }
+
+    public function test_cancelling_allocated_order_restores_fefo_batch_stock_and_respects_expiry(): void
+    {
+        $customerToken = $this->tokenFor('customer');
+        $salesToken = $this->tokenFor('sales');
+        $product = Product::query()->where('slug', 'ca-chua-huu-co-fefo-test')->firstOrFail();
+
+        $this->withToken($customerToken)->postJson('/api/cart', [
+            'product_id' => $product->getKey(),
+            'so_luong' => '10.00',
+        ])->assertCreated();
+
+        $orderId = $this->withToken($customerToken)->postJson('/api/orders', [
+            'ten_nguoi_nhan' => 'Nguyễn Thị Mai',
+            'sdt_nguoi_nhan' => '0901234567',
+            'dia_chi_giao' => '12 Đường Hoa, Đà Lạt',
+        ])->assertCreated()->json('data.id');
+
+        $this->withToken($salesToken)
+            ->patchJson('/api/orders/'.$orderId.'/approve')
+            ->assertOk()
+            ->assertJsonPath('data.trang_thai', 'da_xac_nhan');
+
+        $firstBatch = Batch::query()->where('ma_lo', 'LO-FEFO-01')->firstOrFail();
+        $secondBatch = Batch::query()->where('ma_lo', 'LO-FEFO-02')->firstOrFail();
+        $this->assertSame('0.00', $firstBatch->so_luong_ton);
+        $this->assertSame('het_hang', $firstBatch->trang_thai);
+        $this->assertSame('3.00', $secondBatch->so_luong_ton);
+
+        // Simulate LO-FEFO-01 expiring before the order is cancelled
+        $firstBatch->update(['ngay_het_han' => now()->subDay()->toDateString()]);
+
+        $this->withToken($salesToken)
+            ->putJson('/api/orders/'.$orderId.'/status', ['trang_thai' => 'da_huy'])
+            ->assertOk()
+            ->assertJsonPath('data.trang_thai', 'da_huy');
+
+        $firstBatch->refresh();
+        $secondBatch->refresh();
+        $this->assertSame('3.00', $firstBatch->so_luong_ton);
+        $this->assertSame('het_han', $firstBatch->trang_thai);
+        $this->assertSame('10.00', $secondBatch->so_luong_ton);
+        $this->assertSame('con_hang', $secondBatch->trang_thai);
     }
 
     public function test_api_not_found_validation_and_system_errors_use_the_standard_json_shape(): void

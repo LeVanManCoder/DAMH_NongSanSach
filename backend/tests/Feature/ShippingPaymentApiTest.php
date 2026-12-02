@@ -10,6 +10,7 @@ use App\Services\JwtTokenService;
 use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\FefoTestSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class ShippingPaymentApiTest extends TestCase
@@ -182,6 +183,51 @@ class ShippingPaymentApiTest extends TestCase
             'trang_thai' => 'cho_duyet',
         ]);
         $this->assertSame('3.00', Batch::query()->where('ma_lo', 'LO-FEFO-01')->value('so_luong_ton'));
+    }
+
+    public function test_payos_payment_uses_frontend_url_for_return_and_cancel_urls(): void
+    {
+        config([
+            'app.frontend_url' => 'https://shop.example.com',
+            'services.payos.client_id' => 'client-id',
+            'services.payos.api_key' => 'api-key',
+            'services.payos.checksum_key' => 'checksum-key',
+            'services.payos.api_url' => 'https://api-merchant.payos.vn/v2/payment-requests',
+        ]);
+
+        Http::fake([
+            'https://api-merchant.payos.vn/v2/payment-requests' => Http::response([
+                'code' => '00',
+                'data' => [
+                    'checkoutUrl' => 'https://pay.payos.vn/web/abc',
+                    'qrCode' => '000201010212...',
+                ],
+            ], 200),
+        ]);
+
+        $token = $this->tokenFor('customer');
+        $product = Product::query()->where('slug', 'ca-chua-huu-co-fefo-test')->firstOrFail();
+
+        $this->withToken($token)->postJson('/api/cart', [
+            'product_id' => $product->getKey(),
+            'so_luong' => '1.00',
+        ])->assertCreated();
+
+        $orderId = $this->withToken($token)->postJson('/api/orders', [
+            'ten_nguoi_nhan' => 'Lê Minh Anh',
+            'sdt_nguoi_nhan' => '0900000000',
+            'dia_chi_giao' => 'Địa chỉ kiểm thử, Đà Lạt',
+        ])->assertCreated()->json('data.id');
+
+        $this->withToken($token)->postJson('/api/payments/create', [
+            'order_id' => $orderId,
+            'phuong_thuc' => 'payos',
+        ])->assertCreated();
+
+        Http::assertSent(function ($request): bool {
+            return $request['returnUrl'] === 'https://shop.example.com/checkout?payment=success'
+                && $request['cancelUrl'] === 'https://shop.example.com/checkout?payment=cancelled';
+        });
     }
 
     private function tokenFor(string $role): string

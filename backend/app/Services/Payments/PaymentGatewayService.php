@@ -232,14 +232,14 @@ class PaymentGatewayService
      */
     private function createPayOs(Payment $payment): array
     {
-        $appUrl = rtrim((string) config('app.url'), '/');
+        $frontendUrl = rtrim((string) config('app.frontend_url'), '/');
         $description = 'NL'.(int) $payment->getKey();
         $payload = [
             'orderCode' => (int) $payment->getKey(),
             'amount' => (int) $payment->so_tien,
             'description' => $description,
-            'returnUrl' => $appUrl.'/checkout?payment=success',
-            'cancelUrl' => $appUrl.'/checkout?payment=cancelled',
+            'returnUrl' => $frontendUrl.'/checkout?payment=success',
+            'cancelUrl' => $frontendUrl.'/checkout?payment=cancelled',
         ];
         $payload['signature'] = hash_hmac(
             'sha256',

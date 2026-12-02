@@ -27,8 +27,8 @@ class Batch extends Model
     protected function casts(): array
     {
         return [
-            'ngay_thu_hoach' => 'date',
-            'ngay_het_han' => 'date',
+            'ngay_thu_hoach' => 'date:Y-m-d',
+            'ngay_het_han' => 'date:Y-m-d',
             'so_luong_nhap' => 'decimal:2',
             'so_luong_ton' => 'decimal:2',
             'so_luong_hao_hut' => 'decimal:2',

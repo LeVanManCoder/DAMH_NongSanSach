@@ -84,7 +84,7 @@ function StaffOrdersPage() {
       const records = response.data.data
       setOrders((current) => (append ? [...current, ...records] : records))
       setPage(pageNumber)
-      setHasMore(Boolean(response.data.links?.next))
+      setHasMore(Boolean(response.data.next_page_url))
     } catch (error) {
       setErrorMessage(
         error.response?.data?.message ?? 'Không tải được danh sách đơn hàng.',
@@ -112,7 +112,7 @@ function StaffOrdersPage() {
         }
 
         setOrders(response.data.data)
-        setHasMore(Boolean(response.data.links?.next))
+        setHasMore(Boolean(response.data.next_page_url))
       } catch (error) {
         if (!controller.signal.aborted) {
           setErrorMessage(
@@ -367,7 +367,7 @@ function StaffOrdersPage() {
             const hasPendingPayment = (order.payments ?? []).some(
               (payment) => payment.trang_thai === 'cho_xu_ly',
             )
-            const canApprove = order.trang_thai === 'cho_duyet' && !hasPendingPayment
+            const canApprove = user?.role === 'sales' && order.trang_thai === 'cho_duyet' && !hasPendingPayment
             const isUpdating = updatingOrderId === order.id
 
             return (

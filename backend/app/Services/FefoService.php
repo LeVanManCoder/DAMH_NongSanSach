@@ -6,6 +6,7 @@ use App\Exceptions\InsufficientStockException;
 use App\Models\Batch;
 use App\Models\Order;
 use App\Models\OrderDetail;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -70,6 +71,56 @@ class FefoService
         });
     }
 
+    public function ensureSufficientStock(int $productId, int|float|string $quantity): void
+    {
+        $requestedUnits = $this->toMinorUnits($quantity);
+        if ($requestedUnits <= 0) {
+            throw new InvalidArgumentException('Số lượng cần kiểm tra phải lớn hơn 0.');
+        }
+
+        $batches = $this->availableBatchesQuery($productId)->lockForUpdate()->get();
+        $availableUnits = $batches->sum(
+            fn (Batch $batch): int => $this->toMinorUnits((string) $batch->so_luong_ton),
+        );
+
+        if ($availableUnits < $requestedUnits) {
+            throw new InsufficientStockException;
+        }
+    }
+
+    public function restoreOrderAllocations(Order $order): void
+    {
+        DB::transaction(function () use ($order): void {
+            $details = $order->details()
+                ->whereNotNull('batch_id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($details->isEmpty()) {
+                return;
+            }
+
+            $today = now()->toDateString();
+
+            foreach ($details as $detail) {
+                $batch = Batch::query()->lockForUpdate()->findOrFail($detail->batch_id);
+                $currentUnits = $this->toMinorUnits((string) $batch->so_luong_ton);
+                $restoredUnits = $this->toMinorUnits((string) $detail->so_luong);
+                $newUnits = $currentUnits + $restoredUnits;
+
+                $batch->so_luong_ton = $this->fromMinorUnits($newUnits);
+                if ($batch->trang_thai === 'het_hang' && $newUnits > 0) {
+                    $expiryDate = $batch->ngay_het_han?->toDateString();
+                    $batch->trang_thai = ($expiryDate === null || $expiryDate >= $today)
+                        ? 'con_hang'
+                        : 'het_han';
+                }
+
+                $batch->save();
+            }
+        });
+    }
+
     /**
      * @return list<array{batch_id: int, so_luong: string}>
      */
@@ -82,21 +133,7 @@ class FefoService
         }
 
         return DB::transaction(function () use ($productId, $requestedUnits): array {
-            $query = Batch::query()
-                ->where('product_id', $productId)
-                ->where('trang_thai', 'con_hang')
-                ->where('so_luong_ton', '>', 0);
-
-            $driver = DB::connection()->getDriverName();
-            if (in_array($driver, ['mysql', 'mariadb'], true)) {
-                $query->whereRaw('ngay_het_han >= CURDATE()');
-            } else {
-                $query->whereDate('ngay_het_han', '>=', now()->toDateString());
-            }
-
-            $batches = $query
-                ->orderBy('ngay_het_han')
-                ->orderBy('ngay_thu_hoach')
+            $batches = $this->availableBatchesQuery($productId)
                 ->lockForUpdate()
                 ->get();
 
@@ -134,6 +171,25 @@ class FefoService
 
             return $allocations;
         });
+    }
+
+    private function availableBatchesQuery(int $productId): Builder
+    {
+        $query = Batch::query()
+            ->where('product_id', $productId)
+            ->where('trang_thai', 'con_hang')
+            ->where('so_luong_ton', '>', 0);
+
+        $driver = DB::connection()->getDriverName();
+        if (in_array($driver, ['mysql', 'mariadb'], true)) {
+            $query->whereRaw('ngay_het_han >= CURDATE()');
+        } else {
+            $query->whereDate('ngay_het_han', '>=', now()->toDateString());
+        }
+
+        return $query
+            ->orderBy('ngay_het_han')
+            ->orderBy('ngay_thu_hoach');
     }
 
     private function toMinorUnits(int|float|string $quantity): int

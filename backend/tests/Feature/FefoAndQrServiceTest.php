@@ -11,6 +11,7 @@ use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\FefoTestSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
+use SimpleSoftwareIO\QrCode\Facades\QrCode;
 use Tests\TestCase;
 
 class FefoAndQrServiceTest extends TestCase
@@ -90,6 +91,50 @@ class FefoAndQrServiceTest extends TestCase
             ->assertJsonPath('data.ma_lo', 'LO-FEFO-01')
             ->assertJsonPath('data.product.ten_san_pham', 'Cà chua hữu cơ FEFO Test')
             ->assertJsonCount(2, 'data.farming_logs');
+    }
+
+    public function test_qr_svg_embeds_frontend_url_trace_route(): void
+    {
+        Storage::fake('public');
+        config(['app.frontend_url' => 'https://shop.example.com']);
+
+        $batch = Batch::query()->where('ma_lo', 'LO-FEFO-01')->firstOrFail();
+        $expectedQr = '11111111-2222-4333-8444-555555555555';
+        $batch->update(['qr_code' => $expectedQr]);
+
+        $captured = (object) ['url' => null];
+        $fakeQr = new class($captured) {
+            public function __construct(private object $captured) {}
+
+            public function format(string $format): self
+            {
+                return $this;
+            }
+
+            public function size(int $size): self
+            {
+                return $this;
+            }
+
+            public function margin(int $margin): self
+            {
+                return $this;
+            }
+
+            public function generate(string $url): string
+            {
+                $this->captured->url = $url;
+
+                return '<svg>mock-qr</svg>';
+            }
+        };
+
+        QrCode::swap($fakeQr);
+
+        $qrCode = app(QrCodeService::class)->generateForBatch((int) $batch->getKey());
+        $this->assertSame($expectedQr, $qrCode);
+        $this->assertSame('https://shop.example.com/trace/'.$expectedQr, $captured->url);
+        Storage::disk('public')->assertExists('qrcodes/batch-'.$batch->getKey().'.svg');
     }
 
     public function test_it_rejects_qr_generation_for_unharvested_batches_or_batches_without_logs(): void

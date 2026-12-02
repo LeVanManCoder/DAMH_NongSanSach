@@ -113,7 +113,7 @@ class OrderController extends Controller
      *     @OA\Response(response=422, description="Giỏ hàng trống hoặc dữ liệu giao hàng không hợp lệ.")
      * )
      */
-    public function store(StoreOrderRequest $request, ShippingService $shipping): JsonResponse
+    public function store(StoreOrderRequest $request, ShippingService $shipping, FefoService $fefo): JsonResponse
     {
         $validated = $request->validated();
         $shippingQuote = $shipping->calculate(
@@ -123,7 +123,7 @@ class OrderController extends Controller
             isset($validated['kinh_do']) ? (float) $validated['kinh_do'] : null,
         );
 
-        $order = DB::transaction(function () use ($request, $shippingQuote): Order {
+        $order = DB::transaction(function () use ($request, $shippingQuote, $fefo): Order {
             $userId = $request->user()->getKey();
             $cartItems = CartItem::query()
                 ->where('user_id', $userId)
@@ -143,6 +143,8 @@ class OrderController extends Controller
                         'cart' => ['Giỏ hàng có sản phẩm không còn được mở bán.'],
                     ]);
                 }
+
+                $fefo->ensureSufficientStock((int) $item->product_id, (string) $item->so_luong);
             }
 
             $details = $cartItems->map(function (CartItem $item): array {
@@ -254,6 +256,11 @@ class OrderController extends Controller
     ): JsonResponse {
         $order = DB::transaction(function () use ($request, $id, $fefo, $auditLogs): Order {
             $pendingOrder = Order::query()->lockForUpdate()->findOrFail($id);
+
+            if ($pendingOrder->payments()->where('trang_thai', 'cho_xu_ly')->exists()) {
+                throw new HttpException(409, 'Đơn hàng đang có giao dịch thanh toán chờ xử lý.');
+            }
+
             $order = $fefo->approveAndAllocateOrder($id, (int) $request->user()->getKey());
             $auditLogs->record(
                 $request->user(),
@@ -329,13 +336,15 @@ class OrderController extends Controller
         UpdateOrderStatusRequest $request,
         int $id,
         AuditLogService $auditLogs,
+        FefoService $fefo,
     ): JsonResponse {
-        $order = DB::transaction(function () use ($request, $id, $auditLogs): Order {
+        $order = DB::transaction(function () use ($request, $id, $auditLogs, $fefo): Order {
             $order = Order::query()->lockForUpdate()->findOrFail($id);
             $role = $request->user()->role->ten_vai_tro;
             $newStatus = $request->validated('trang_thai');
+            $previousStatus = $order->trang_thai;
             $oldData = [
-                'trang_thai' => $order->trang_thai,
+                'trang_thai' => $previousStatus,
                 'ngay_giao_thuc_te' => $order->ngay_giao_thuc_te?->toISOString(),
             ];
 
@@ -365,6 +374,10 @@ class OrderController extends Controller
                 $order->ngay_giao_thuc_te = now();
             }
             $order->save();
+
+            if ($newStatus === 'da_huy' && in_array($previousStatus, ['da_xac_nhan', 'da_thanh_toan', 'dang_giao'], true)) {
+                $fefo->restoreOrderAllocations($order);
+            }
 
             if ($role !== 'customer') {
                 $auditLogs->record(
