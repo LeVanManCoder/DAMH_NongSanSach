@@ -29,7 +29,14 @@ function LoginPage() {
         sales: '/staff/orders',
         customer: '/',
       }
-      navigate(workspaceByRole[response.data.user.role] ?? '/', { replace: true })
+      const returnPath = location.state?.from?.pathname
+      const destination = response.data.user.role === 'customer'
+        && typeof returnPath === 'string'
+        && returnPath.startsWith('/')
+        && !returnPath.startsWith('//')
+        ? returnPath
+        : workspaceByRole[response.data.user.role] ?? '/'
+      navigate(destination, { replace: true })
     } catch (error) {
       setErrorMessage(
         error.response?.data?.message ??

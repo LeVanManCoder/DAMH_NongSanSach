@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react'
-import { SearchX, Sprout } from 'lucide-react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { SearchX } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import EmptyState from '../../components/EmptyState.jsx'
+import ProductQuickView from '../../components/ProductQuickView.jsx'
+import StoreProductCard from '../../components/StoreProductCard.jsx'
 import { ProductGridSkeleton } from '../../components/Skeletons.jsx'
+import ToastNotification from '../../components/ToastNotification.jsx'
+import useAuth from '../../contexts/useAuth.js'
+import useStorefrontCart from '../../hooks/useStorefrontCart.js'
 import productApi from '../../api/productApi.js'
-
-const currencyFormatter = new Intl.NumberFormat('vi-VN', {
-  style: 'currency',
-  currency: 'VND',
-  maximumFractionDigits: 0,
-})
 
 function ProductList() {
   const [searchParams, setSearchParams] = useSearchParams()
+  const { user } = useAuth()
+  const cart = useStorefrontCart(user)
   const search = searchParams.get('search') ?? ''
   const categoryId = searchParams.get('category_id') ?? ''
   const sort = searchParams.get('sort') ?? 'name'
@@ -21,6 +22,7 @@ function ProductList() {
   const [isLoading, setIsLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
   const [categoryError, setCategoryError] = useState('')
+  const [quickViewProduct, setQuickViewProduct] = useState(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -94,6 +96,13 @@ function ProductList() {
 
   return (
     <section>
+      {cart.toast && (
+        <ToastNotification
+          message={cart.toast.message}
+          type={cart.toast.type}
+          onClose={cart.dismissToast}
+        />
+      )}
       <div className="page-heading mb-8 py-1">
         <p className="section-kicker">
           Nông sản sạch theo mùa
@@ -165,67 +174,24 @@ function ProductList() {
         />
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {products.map((product) => {
-            const availableQuantity = product.batches.reduce(
-              (total, batch) => total + Number(batch.so_luong_kha_dung),
-              0,
-            )
-
-            return (
-              <article
-                key={product.id}
-                className="product-card flex flex-col overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm"
-              >
-                {product.hinh_anh_dai_dien ? (
-                  <img
-                    src={product.hinh_anh_dai_dien}
-                    alt={product.ten_san_pham}
-                    className="h-48 w-full object-cover"
-                    loading="lazy"
-                  />
-                ) : (
-                  <div
-                    aria-hidden="true"
-                    className="flex h-48 items-center justify-center bg-gradient-to-br from-green-100 to-lime-50 text-green-800"
-                  >
-                    <Sprout size={48} strokeWidth={1.4} />
-                  </div>
-                )}
-                <div className="flex flex-1 flex-col p-5">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-green-700">
-                    {product.category?.ten_danh_muc ?? 'Nông sản sạch'}
-                  </p>
-                  <h2 className="mt-2 text-lg font-bold text-slate-900">
-                    {product.ten_san_pham}
-                  </h2>
-                  <p className="mt-2 line-clamp-2 flex-1 text-sm text-slate-600">
-                    {product.mo_ta}
-                  </p>
-                  <div className="mt-5 flex items-end justify-between gap-3">
-                    <div>
-                      <p className="font-bold text-green-800">
-                        {currencyFormatter.format(Number(product.gia_ban_co_ban))}
-                        <span className="ml-1 text-xs font-medium text-slate-500">
-                          / {product.don_vi_tinh}
-                        </span>
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Còn {availableQuantity} {product.don_vi_tinh}
-                      </p>
-                    </div>
-                    <Link
-                      to={`/products/${product.slug}`}
-                      className="inline-flex min-h-11 items-center rounded-lg bg-green-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-green-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2"
-                    >
-                      Xem chi tiết
-                    </Link>
-                  </div>
-                </div>
-              </article>
-            )
-          })}
+          {products.map((product) => (
+            <StoreProductCard
+              key={product.id}
+              product={product}
+              user={user}
+              cartItem={cart.items.find((item) => Number(item.product_id) === Number(product.id))}
+              cartLoading={cart.isLoading}
+              busy={cart.busyProductIds.has(product.id)}
+              onChangeQuantity={cart.changeQuantity}
+              onQuickView={setQuickViewProduct}
+            />
+          ))}
         </div>
       )}
+      <ProductQuickView
+        product={quickViewProduct}
+        onClose={() => setQuickViewProduct(null)}
+      />
     </section>
   )
 }

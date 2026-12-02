@@ -250,7 +250,7 @@ function CartPage() {
                   />
                   <Button
                     variant="secondary"
-                    className="min-h-10"
+                    className="min-h-11"
                     disabled={updatingId === item.id}
                     onClick={() => saveQuantity(item)}
                   >
@@ -260,7 +260,7 @@ function CartPage() {
                     type="button"
                     disabled={updatingId === item.id}
                     onClick={() => removeItem(item.id)}
-                    className="min-h-10 text-sm font-semibold text-red-700 hover:underline disabled:opacity-50"
+                    className="min-h-11 min-w-11 rounded-lg px-3 text-sm font-semibold text-red-800 hover:bg-red-50 hover:underline disabled:opacity-50"
                   >
                     {updatingId === item.id ? 'Đang cập nhật…' : 'Xóa'}
                   </button>

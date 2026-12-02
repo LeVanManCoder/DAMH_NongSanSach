@@ -92,7 +92,7 @@ function TracePage() {
         {trace.product?.slug && (
           <Link
             to={`/products/${trace.product.slug}`}
-            className="mt-5 inline-flex min-h-10 items-center rounded-lg bg-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/25"
+            className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/25"
           >
             Xem sản phẩm
           </Link>

@@ -1,4 +1,7 @@
 /backend/vendor/
 /backend/.env
 /frontend/node_modules/
+.github/prompts/GEMINI.md
+
+GEMINI.md
 .github/prompts/

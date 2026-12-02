@@ -3,12 +3,11 @@ import { BadgeCheck, Leaf, MapPinned, Truck } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import productApi from '../../api/productApi.js'
 import LoadingSpinner from '../../components/LoadingSpinner.jsx'
-
-const currencyFormatter = new Intl.NumberFormat('vi-VN', {
-  style: 'currency',
-  currency: 'VND',
-  maximumFractionDigits: 0,
-})
+import ProductQuickView from '../../components/ProductQuickView.jsx'
+import StoreProductCard from '../../components/StoreProductCard.jsx'
+import ToastNotification from '../../components/ToastNotification.jsx'
+import useAuth from '../../contexts/useAuth.js'
+import useStorefrontCart from '../../hooks/useStorefrontCart.js'
 
 const categoryAccents = [
   'from-lime-100 to-green-50',
@@ -36,10 +35,13 @@ const assurances = [
 ]
 
 function HomePage() {
+  const { user } = useAuth()
+  const cart = useStorefrontCart(user)
   const [categories, setCategories] = useState([])
   const [products, setProducts] = useState([])
   const [isLoading, setIsLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
+  const [quickViewProduct, setQuickViewProduct] = useState(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -79,6 +81,13 @@ function HomePage() {
 
   return (
     <div className="space-y-12 sm:space-y-16">
+      {cart.toast && (
+        <ToastNotification
+          message={cart.toast.message}
+          type={cart.toast.type}
+          onClose={cart.dismissToast}
+        />
+      )}
       <section className="home-hero-panel relative overflow-hidden rounded-[2rem] px-6 py-12 text-white sm:px-12 sm:py-16">
         <div
           aria-hidden="true"
@@ -195,49 +204,24 @@ function HomePage() {
         ) : (
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {products.map((product) => (
-              <article
+              <StoreProductCard
                 key={product.id}
-                className="product-card overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm"
-              >
-                {product.hinh_anh_dai_dien ? (
-                  <img
-                    src={product.hinh_anh_dai_dien}
-                    alt={product.ten_san_pham}
-                    className="h-48 w-full object-cover"
-                    loading="lazy"
-                  />
-                ) : (
-                  <div className="flex h-48 items-center justify-center bg-gradient-to-br from-green-100 to-lime-50 text-green-800" aria-hidden="true">
-                    <Leaf size={48} strokeWidth={1.4} />
-                  </div>
-                )}
-                <div className="p-5">
-                  <p className="text-xs font-bold uppercase tracking-wide text-green-700">
-                    {product.category?.ten_danh_muc ?? 'Nông sản sạch'}
-                  </p>
-                  <h3 className="mt-2 text-lg font-bold text-slate-900">
-                    {product.ten_san_pham}
-                  </h3>
-                  <div className="mt-4 flex items-center justify-between gap-3">
-                    <p className="font-bold text-green-800">
-                      {currencyFormatter.format(Number(product.gia_ban_co_ban))}
-                      <span className="ml-1 text-xs font-medium text-slate-500">
-                        / {product.don_vi_tinh}
-                      </span>
-                    </p>
-                    <Link
-                      to={`/products/${product.slug}`}
-                      className="text-sm font-semibold text-green-800 hover:underline"
-                    >
-                      Xem chi tiết
-                    </Link>
-                  </div>
-                </div>
-              </article>
+                product={product}
+                user={user}
+                cartItem={cart.items.find((item) => Number(item.product_id) === Number(product.id))}
+                cartLoading={cart.isLoading}
+                busy={cart.busyProductIds.has(product.id)}
+                onChangeQuantity={cart.changeQuantity}
+                onQuickView={setQuickViewProduct}
+              />
             ))}
           </div>
         )}
       </section>
+      <ProductQuickView
+        product={quickViewProduct}
+        onClose={() => setQuickViewProduct(null)}
+      />
     </div>
   )
 }

@@ -82,8 +82,12 @@ function Header() {
       }
     }
 
+    window.addEventListener('cart:updated', loadCartCount)
     loadCartCount()
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      window.removeEventListener('cart:updated', loadCartCount)
+    }
   }, [user?.role, location.pathname])
 
   useEffect(() => {

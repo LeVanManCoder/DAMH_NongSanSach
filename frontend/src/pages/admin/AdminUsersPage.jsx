@@ -3,6 +3,7 @@ import { CircleCheck, LockKeyhole } from 'lucide-react'
 import adminApi from '../../api/adminApi.js'
 import Button from '../../components/Button.jsx'
 import LoadingSpinner from '../../components/LoadingSpinner.jsx'
+import StatusSwitch from '../../components/StatusSwitch.jsx'
 import { TableSkeleton } from '../../components/Skeletons.jsx'
 import ToastNotification from '../../components/ToastNotification.jsx'
 import useConfirm from '../../components/useConfirm.js'
@@ -37,10 +38,12 @@ function AdminUsersPage() {
   })
   const [isLoading, setIsLoading] = useState(true)
   const [busyUserId, setBusyUserId] = useState(null)
+  const [selectedUserIds, setSelectedUserIds] = useState([])
   const [errorMessage, setErrorMessage] = useState('')
   const [toast, setToast] = useState(null)
 
   const loadUsers = useCallback(async (pageNumber = 1, filters = query) => {
+    setSelectedUserIds([])
     setIsLoading(true)
     setErrorMessage('')
     try {
@@ -121,6 +124,57 @@ function AdminUsersPage() {
       })
     } finally {
       setBusyUserId(null)
+    }
+  }
+
+  async function setSelectedUsersStatus(isActive) {
+    const targets = users.filter((record) =>
+      selectedUserIds.includes(record.id)
+      && record.id !== user?.id
+      && record.is_active !== isActive,
+    )
+    if (targets.length === 0) {
+      setToast({ message: 'Không có tài khoản phù hợp để cập nhật.', type: 'warning' })
+      return
+    }
+
+    const confirmed = await confirm({
+      title: isActive ? 'Mở khóa các tài khoản đã chọn?' : 'Khóa các tài khoản đã chọn?',
+      description: isActive
+        ? `${targets.length} tài khoản được mở khóa và có thể đăng nhập trở lại.`
+        : `${targets.length} tài khoản sẽ không thể đăng nhập. Tài khoản hiện tại của bạn luôn được bảo vệ.`,
+      confirmLabel: isActive ? 'Mở khóa' : 'Khóa tài khoản',
+    })
+    if (!confirmed) return
+
+    setBusyUserId('bulk')
+    const succeededIds = []
+    const failedUsers = []
+    for (const record of targets) {
+      try {
+        const response = await adminApi.updateUserStatus(record.id, isActive)
+        succeededIds.push(record.id)
+        setUsers((current) => current.map((item) =>
+          item.id === record.id ? response.data.data : item,
+        ))
+      } catch (error) {
+        failedUsers.push(
+          `${record.email} (${error.response?.data?.message ?? 'lỗi kết nối'})`,
+        )
+      }
+    }
+    setSelectedUserIds((current) => current.filter((id) => !succeededIds.includes(id)))
+    setBusyUserId(null)
+    if (failedUsers.length > 0) {
+      setToast({
+        message: `${succeededIds.length} tài khoản đã cập nhật; lỗi: ${failedUsers.join(', ')}.`,
+        type: succeededIds.length > 0 ? 'warning' : 'error',
+      })
+    } else {
+      setToast({
+        message: `Đã ${isActive ? 'mở khóa' : 'khóa'} ${succeededIds.length} tài khoản.`,
+        type: 'success',
+      })
     }
   }
 
@@ -284,9 +338,48 @@ function AdminUsersPage() {
       ) : (
         <>
           <div className="dashboard-panel overflow-x-auto rounded-2xl bg-white">
+            {selectedUserIds.length > 0 && (
+              <div className="admin-bulk-toolbar m-4" aria-live="polite">
+                <span className="mr-1 text-sm font-semibold text-slate-800">
+                  Đã chọn {selectedUserIds.length}
+                </span>
+                <Button
+                  variant="secondary"
+                  disabled={busyUserId !== null}
+                  loading={busyUserId === 'bulk'}
+                  onClick={() => setSelectedUsersStatus(true)}
+                >
+                  Mở khóa đã chọn
+                </Button>
+                <Button
+                  variant="danger"
+                  disabled={busyUserId !== null}
+                  loading={busyUserId === 'bulk'}
+                  onClick={() => setSelectedUsersStatus(false)}
+                >
+                  Khóa đã chọn
+                </Button>
+              </div>
+            )}
             <table className="mobile-card-table min-w-full divide-y divide-slate-100 text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
+                  <th className="px-3 py-3">
+                    <label className="table-select-label" aria-label="Chọn tất cả tài khoản trên trang">
+                      <input
+                        type="checkbox"
+                        checked={users.some((record) => record.id !== user?.id)
+                          && users.filter((record) => record.id !== user?.id).every((record) =>
+                            selectedUserIds.includes(record.id),
+                          )}
+                        onChange={(event) => setSelectedUserIds(
+                          event.target.checked
+                            ? users.filter((record) => record.id !== user?.id).map((record) => record.id)
+                            : [],
+                        )}
+                      />
+                    </label>
+                  </th>
                   <th className="px-4 py-3">Tài khoản</th>
                   <th className="px-4 py-3">Vai trò</th>
                   <th className="px-4 py-3">Trạng thái</th>
@@ -296,6 +389,20 @@ function AdminUsersPage() {
               <tbody className="divide-y divide-slate-100">
                 {users.map((record) => (
                   <tr key={record.id}>
+                    <td data-label="Chọn" className="px-3 py-3">
+                      <label className="table-select-label" aria-label={`Chọn tài khoản ${record.email}`}>
+                        <input
+                          type="checkbox"
+                          checked={selectedUserIds.includes(record.id)}
+                          disabled={record.id === user?.id}
+                          onChange={(event) => setSelectedUserIds((current) =>
+                            event.target.checked
+                              ? [...current, record.id]
+                              : current.filter((id) => id !== record.id),
+                          )}
+                        />
+                      </label>
+                    </td>
                     <td data-label="Tài khoản" className="px-4 py-4">
                       <p className="font-semibold text-slate-900">{record.ho_ten}</p>
                       <p className="mt-1 text-slate-500">{record.email}</p>
@@ -303,16 +410,24 @@ function AdminUsersPage() {
                     </td>
                     <td data-label="Vai trò" className="px-4 py-4 text-slate-700">{roleLabels[record.role?.ten_vai_tro] ?? record.role?.ten_vai_tro}</td>
                     <td data-label="Trạng thái" className="px-4 py-4">
-                      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${record.is_active ? 'bg-green-100 text-green-900' : 'bg-red-100 text-red-900'}`}>
-                        {record.is_active
-                          ? <CircleCheck size={14} aria-hidden="true" />
-                          : <LockKeyhole size={14} aria-hidden="true" />}
-                        {record.is_active ? 'Đang hoạt động' : 'Đã khóa'}
-                      </span>
+                      <div className="grid justify-items-start gap-1">
+                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${record.is_active ? 'bg-green-100 text-green-900' : 'bg-red-100 text-red-900'}`}>
+                          {record.is_active
+                            ? <CircleCheck size={14} aria-hidden="true" />
+                            : <LockKeyhole size={14} aria-hidden="true" />}
+                          {record.is_active ? 'Đang hoạt động' : 'Đã khóa'}
+                        </span>
+                        <StatusSwitch
+                          checked={record.is_active}
+                          label={`${record.is_active ? 'Khóa' : 'Mở khóa'} tài khoản ${record.email}`}
+                          disabled={busyUserId !== null || record.id === user?.id}
+                          onChange={() => toggleUser(record)}
+                        />
+                      </div>
                     </td>
                     <td data-label="Thao tác" className="px-4 py-4">
                       <Button
-                        variant={record.is_active ? 'secondary' : 'primary'}
+                        variant={record.is_active ? 'danger' : 'primary'}
                         disabled={busyUserId !== null || (record.id === user?.id && record.is_active)}
                         onClick={() => toggleUser(record)}
                       >
@@ -324,7 +439,7 @@ function AdminUsersPage() {
                     </td>
                   </tr>
                 ))}
-                {users.length === 0 && <tr className="mobile-table-empty"><td colSpan="4" className="px-4 py-8 text-center text-slate-500">Không tìm thấy tài khoản phù hợp.</td></tr>}
+                {users.length === 0 && <tr className="mobile-table-empty"><td colSpan="5" className="px-4 py-8 text-center text-slate-500">Không tìm thấy tài khoản phù hợp.</td></tr>}
               </tbody>
             </table>
           </div>

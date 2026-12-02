@@ -395,16 +395,17 @@ function StaffOrdersPage() {
                   <p className="mt-1 text-sm font-semibold text-slate-900">
                     Tổng tiền: {Number(order.tong_thanh_toan ?? 0).toLocaleString('vi-VN')} đ
                   </p>
-                  <button
+                  <Button
                     type="button"
-                    className="mt-2 min-h-11 rounded-lg px-3 text-sm font-semibold text-green-800 hover:bg-green-50"
+                    variant="secondary"
+                    className="mt-2"
                     aria-expanded={expandedOrderId === order.id}
                     onClick={() => setExpandedOrderId((current) =>
                       current === order.id ? null : order.id,
                     )}
                   >
                     {expandedOrderId === order.id ? 'Ẩn chi tiết' : 'Chi tiết sản phẩm & lô'}
-                  </button>
+                  </Button>
                   {expandedOrderId === order.id && (
                     <div className="mt-3 rounded-xl bg-slate-50 p-4">
                       <h3 className="font-semibold text-slate-900">Sản phẩm và lô được phân bổ</h3>

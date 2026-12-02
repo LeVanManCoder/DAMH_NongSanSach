@@ -257,7 +257,7 @@ function SubscriptionsPage() {
                               ...current,
                               [product.id]: { ...selection, quantity: event.target.value },
                             }))}
-                            className="mt-1 min-h-10 w-full rounded-lg border border-slate-300 px-3"
+                            className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3"
                           />
                         </label>
                       )}

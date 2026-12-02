@@ -2,11 +2,12 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertCircle, CircleCheck, Sprout } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { QRCodeSVG } from 'qrcode.react'
+import Button from '../../components/Button.jsx'
 import batchApi from '../../api/batchApi.js'
 import productApi from '../../api/productApi.js'
 import seasonApi from '../../api/seasonApi.js'
-import Button from '../../components/Button.jsx'
 import LoadingSpinner from '../../components/LoadingSpinner.jsx'
+import SlideOver from '../../components/SlideOver.jsx'
 import { TableSkeleton } from '../../components/Skeletons.jsx'
 import ToastNotification from '../../components/ToastNotification.jsx'
 import useConfirm from '../../components/useConfirm.js'
@@ -35,6 +36,22 @@ const farmingActions = [
   ['thu_hoach', 'Thu hoạch'],
   ['khac', 'Khác'],
 ]
+const quickFarmingTemplates = [
+  ['tuoi_nuoc', 'Tưới nước', 'Tưới nước sạch, kiểm tra độ ẩm đất và ghi nhận tình trạng sinh trưởng của cây.'],
+  ['bon_phan', 'Bón phân', 'Bón phân hữu cơ theo định lượng, kiểm tra dinh dưỡng và tình trạng đất.'],
+  ['cham_soc', 'Chăm sóc', 'Kiểm tra sinh trưởng, vệ sinh khu vực trồng và theo dõi dấu hiệu sâu bệnh.'],
+  ['thu_hoach', 'Thu hoạch', 'Thu hoạch đúng độ chín, phân loại và bảo quản theo quy trình an toàn.'],
+]
+
+function daysUntilExpiry(dateString) {
+  if (!dateString) return null
+  const [year, month, day] = dateString.split('-').map(Number)
+  if (![year, month, day].every(Number.isFinite)) return null
+  const expiryDay = Date.UTC(year, month - 1, day)
+  const now = new Date()
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  return Math.round((expiryDay - today) / 86400000)
+}
 
 function localDateTimeValue() {
   const date = new Date()
@@ -84,6 +101,7 @@ function BatchWasteDashboard() {
   })
   const [openLogBatchId, setOpenLogBatchId] = useState(null)
   const [openQrBatchId, setOpenQrBatchId] = useState(null)
+  const [quickLogBatch, setQuickLogBatch] = useState(null)
   const [isCreatingLog, setIsCreatingLog] = useState(false)
   const [logForm, setLogForm] = useState({
     hanh_dong: 'cham_soc',
@@ -324,6 +342,51 @@ function BatchWasteDashboard() {
     } finally {
       setIsCreatingLog(false)
     }
+  }
+
+  async function createQuickFarmingLog(batch, action, note) {
+    setIsCreatingLog(true)
+    const formData = new FormData()
+    formData.append('hanh_dong', action)
+    formData.append('ghi_chu', note)
+    formData.append('thoi_gian', `${localDateTimeValue().replace('T', ' ')}:00`)
+
+    try {
+      const response = await batchApi.createFarmingLog(batch.id, formData)
+      setQuickLogBatch(null)
+      setToast({
+        message: response.data.qr_code
+          ? 'Đã lưu nhật ký nhanh và tạo mã QR truy xuất.'
+          : `Đã lưu nhật ký ${farmingActions.find(([value]) => value === action)?.[1]?.toLowerCase() ?? 'canh tác'}.`,
+        type: 'success',
+      })
+      await loadBatches()
+    } catch (error) {
+      const validationMessage = Object.values(error.response?.data?.errors ?? {})
+        .flat()
+        .find(Boolean)
+      setToast({
+        message: validationMessage ?? error.response?.data?.message ?? 'Không lưu được nhật ký canh tác.',
+        type: 'error',
+      })
+    } finally {
+      setIsCreatingLog(false)
+    }
+  }
+
+  function prepareWasteEntry(batch) {
+    const available = Number(batch.so_luong_ton ?? 0)
+    setSelectedBatchId(String(batch.id))
+    setQuantity(String(Math.min(1, available)))
+    setReason(daysUntilExpiry(batch.ngay_het_han) < 0
+      ? 'Lô hàng đã quá hạn sử dụng'
+      : 'Chủ động xuất hủy lô cận hạn')
+    window.setTimeout(() => {
+      document.getElementById('waste-entry-form')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      })
+    }, 0)
   }
 
   function getTraceUrl(qrCode) {
@@ -635,6 +698,7 @@ function BatchWasteDashboard() {
 
       {user?.role === 'farm_staff' && (
         <form
+          id="waste-entry-form"
           onSubmit={recordWaste}
           className="form-panel mt-6 rounded-2xl border border-amber-100 bg-amber-50 p-5 sm:p-6"
         >
@@ -759,39 +823,45 @@ function BatchWasteDashboard() {
                           {batch.farming_logs?.length ?? 0} mốc canh tác
                         </p>
                         {user?.role === 'farm_staff' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenLogBatchId((current) =>
-                                current === batch.id ? null : batch.id,
-                              )
-                              setLogForm({
-                                hanh_dong: 'cham_soc',
-                                ghi_chu: '',
-                                thoi_gian: localDateTimeValue(),
-                              })
-                            }}
-                            className="mt-1 text-xs font-semibold text-green-800 hover:underline"
-                          >
-                            Ghi nhật ký canh tác
-                          </button>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <Button
+                              variant="secondary"
+                              onClick={() => setQuickLogBatch(batch)}
+                              disabled={isCreatingLog}
+                            >
+                              + Nhật ký nhanh
+                            </Button>
+                            {batch.trang_thai === 'con_hang'
+                              && Number(batch.so_luong_ton) > 0
+                              && daysUntilExpiry(batch.ngay_het_han) !== null
+                              && daysUntilExpiry(batch.ngay_het_han) <= 2 && (
+                                <Button
+                                  variant="danger"
+                                  onClick={() => prepareWasteEntry(batch)}
+                                >
+                                  <AlertCircle size={16} aria-hidden="true" />
+                                  Xuất hủy lô cận hạn
+                                </Button>
+                              )}
+                          </div>
                         )}
                         {batch.qr_code ? (
                           <>
                             <Link
-                              className="mt-1 block text-xs font-semibold text-green-800 hover:underline"
+                              className="mt-1 inline-flex min-h-11 items-center rounded-lg px-3 text-xs font-semibold text-green-900 hover:bg-green-50 hover:underline"
                               to={`/trace/${encodeURIComponent(batch.qr_code)}`}
                             >
                               Mở trang truy xuất
                             </Link>
                             <button
                               type="button"
-                              className="mt-1 min-h-10 text-xs font-semibold text-green-800 hover:underline"
+                              className="mt-1 inline-flex min-h-11 min-w-11 items-center rounded-lg px-3 text-xs font-semibold text-green-900 hover:bg-green-50 hover:underline"
+                              aria-expanded={openQrBatchId === batch.id}
                               onClick={() => setOpenQrBatchId((current) =>
                                 current === batch.id ? null : batch.id,
                               )}
                             >
-                              {openQrBatchId === batch.id ? 'Ẩn ảnh QR' : 'Ảnh QR / tải / in'}
+                              {openQrBatchId === batch.id ? 'Ẩn mã QR' : 'Xem/In mã QR'}
                             </button>
                           </>
                         ) : (
@@ -802,7 +872,7 @@ function BatchWasteDashboard() {
                             {batch.ngay_thu_hoach && batch.farming_logs?.length > 0 && (
                               <button
                                 type="button"
-                                className="mt-1 min-h-10 text-xs font-semibold text-green-800 hover:underline"
+                                className="mt-1 min-h-11 min-w-11 rounded-lg px-3 text-xs font-semibold text-green-900 hover:bg-green-50 hover:underline"
                                 onClick={() => generateQr(batch)}
                                 disabled={isSubmitting}
                               >
@@ -945,6 +1015,45 @@ function BatchWasteDashboard() {
           </div>
         )}
       </div>
+      <SlideOver
+        open={Boolean(quickLogBatch)}
+        title={`Nhật ký nhanh · ${quickLogBatch?.ma_lo ?? ''}`}
+        description={`Chọn một mẫu để ghi nhận ngay cho ${quickLogBatch?.product?.ten_san_pham ?? 'lô hàng'}. Thời gian mặc định là hiện tại.`}
+        onClose={() => setQuickLogBatch(null)}
+      >
+        <div className="quick-log-options">
+          {quickFarmingTemplates.map(([action, label, note]) => (
+            <Button
+              key={action}
+              className="w-full justify-between"
+              variant="secondary"
+              loading={isCreatingLog}
+              disabled={isCreatingLog}
+              onClick={() => createQuickFarmingLog(quickLogBatch, action, note)}
+            >
+              <span>Lưu mẫu {label.toLowerCase()}</span>
+              <span className="sr-only">cho lô {quickLogBatch?.ma_lo}</span>
+            </Button>
+          ))}
+          <Button
+            variant="secondary"
+            className="w-full"
+            disabled={isCreatingLog}
+            onClick={() => {
+              if (!quickLogBatch) return
+              setLogForm({
+                hanh_dong: 'cham_soc',
+                ghi_chu: '',
+                thoi_gian: localDateTimeValue(),
+              })
+              setOpenLogBatchId(quickLogBatch.id)
+              setQuickLogBatch(null)
+            }}
+          >
+            Mở biểu mẫu nhật ký đầy đủ
+          </Button>
+        </div>
+      </SlideOver>
       {user?.role !== 'farm_staff' && (
         <p className="mt-3 text-xs text-slate-500">
           Tài khoản hiện tại chỉ có quyền xem danh sách; thao tác xuất hủy dành cho nhân viên nông trại.

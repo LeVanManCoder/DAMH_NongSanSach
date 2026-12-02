@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { CircleCheck, CircleX } from 'lucide-react'
 import { TableSkeleton } from '../../components/Skeletons.jsx'
+import AdminProductDrawer from '../../components/AdminProductDrawer.jsx'
 import adminApi from '../../api/adminApi.js'
 import Button from '../../components/Button.jsx'
 import LoadingSpinner from '../../components/LoadingSpinner.jsx'
+import StatusSwitch from '../../components/StatusSwitch.jsx'
 import ToastNotification from '../../components/ToastNotification.jsx'
 import useConfirm from '../../components/useConfirm.js'
 
@@ -35,6 +37,8 @@ function AdminProductsPage() {
   const [savingCategory, setSavingCategory] = useState(false)
   const [savingProduct, setSavingProduct] = useState(false)
   const [busyItem, setBusyItem] = useState(null)
+  const [selectedProductIds, setSelectedProductIds] = useState([])
+  const [productDrawerOpen, setProductDrawerOpen] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const [toast, setToast] = useState(null)
 
@@ -117,12 +121,14 @@ function AdminProductsPage() {
       trang_thai: product.trang_thai,
     })
     setProductImage(null)
+    setProductDrawerOpen(true)
   }
 
   function resetProductForm() {
     setEditingProductId(null)
     setProductForm(emptyProduct)
     setProductImage(null)
+    setProductDrawerOpen(false)
   }
 
   async function submitCategory(event) {
@@ -233,6 +239,92 @@ function AdminProductsPage() {
       })
     } finally {
       setBusyItem(null)
+    }
+  }
+
+  async function setProductStatus(product, isActive) {
+    if (!isActive) {
+      const confirmed = await confirm({
+        title: `Tạm ẩn “${product.ten_san_pham}”?`,
+        description: 'Sản phẩm sẽ không còn hiển thị để khách hàng đặt mua.',
+        confirmLabel: 'Tạm ẩn sản phẩm',
+      })
+      if (!confirmed) return
+    }
+
+    setBusyItem(`product-${product.id}`)
+    const formData = new FormData()
+    formData.append('_method', 'PUT')
+    formData.append('trang_thai', isActive ? 'dang_ban' : 'ngung_ban')
+    try {
+      const response = await adminApi.updateProduct(product.id, formData)
+      setProducts((current) => current.map((item) =>
+        item.id === product.id ? response.data.data : item,
+      ))
+      setToast({
+        message: isActive ? 'Đã bật bán sản phẩm.' : 'Đã tạm ẩn sản phẩm.',
+        type: 'success',
+      })
+    } catch (error) {
+      setToast({
+        message: error.response?.data?.message ?? 'Không cập nhật được trạng thái sản phẩm.',
+        type: 'error',
+      })
+    } finally {
+      setBusyItem(null)
+    }
+  }
+
+  async function setSelectedProductsStatus(isActive) {
+    const targets = products.filter((product) =>
+      selectedProductIds.includes(product.id)
+      && (product.trang_thai === 'dang_ban') !== isActive,
+    )
+    if (targets.length === 0) {
+      setToast({ message: 'Các sản phẩm đã chọn đang ở trạng thái này.', type: 'warning' })
+      return
+    }
+
+    const confirmed = await confirm({
+      title: isActive ? 'Bật bán các sản phẩm đã chọn?' : 'Tạm ẩn các sản phẩm đã chọn?',
+      description: isActive
+        ? `${targets.length} sản phẩm sẽ được hiển thị trở lại cho khách hàng.`
+        : `${targets.length} sản phẩm sẽ bị ẩn khỏi cửa hàng.`,
+      confirmLabel: isActive ? 'Bật bán' : 'Tạm ẩn',
+    })
+    if (!confirmed) return
+
+    setBusyItem('bulk-products')
+    const succeededIds = []
+    const failedNames = []
+    for (const product of targets) {
+      const formData = new FormData()
+      formData.append('_method', 'PUT')
+      formData.append('trang_thai', isActive ? 'dang_ban' : 'ngung_ban')
+      try {
+        const response = await adminApi.updateProduct(product.id, formData)
+        succeededIds.push(product.id)
+        setProducts((current) => current.map((item) =>
+          item.id === product.id ? response.data.data : item,
+        ))
+      } catch (error) {
+        failedNames.push(
+          `${product.ten_san_pham} (${error.response?.data?.message ?? 'lỗi kết nối'})`,
+        )
+      }
+    }
+    setSelectedProductIds((current) => current.filter((id) => !succeededIds.includes(id)))
+    setBusyItem(null)
+    if (failedNames.length > 0) {
+      setToast({
+        message: `${succeededIds.length} sản phẩm đã cập nhật; lỗi: ${failedNames.join(', ')}.`,
+        type: succeededIds.length > 0 ? 'warning' : 'error',
+      })
+    } else {
+      setToast({
+        message: `Đã ${isActive ? 'bật bán' : 'tạm ẩn'} ${succeededIds.length} sản phẩm.`,
+        type: 'success',
+      })
     }
   }
 
@@ -361,107 +453,67 @@ function AdminProductsPage() {
             </div>
           </section>
 
-          <section className="grid gap-6 xl:grid-cols-[minmax(18rem,0.8fr)_minmax(0,1.2fr)]">
-            <form onSubmit={submitProduct} className="form-panel space-y-4 rounded-2xl bg-white p-5">
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  {editingProductId ? 'Sửa sản phẩm' : 'Thêm sản phẩm'}
-                </h2>
-                <p className="mt-1 text-sm text-slate-600">Ảnh được lưu qua Cloudinary hoặc bộ nhớ local.</p>
+                <h2 className="text-xl font-bold text-slate-900">Quản lý sản phẩm</h2>
+                <p className="mt-1 text-sm text-slate-600">Sửa nhanh và thay đổi trạng thái ngay trên danh sách.</p>
               </div>
-              <label className="block text-sm font-medium text-slate-700">
-                Tên sản phẩm
-                <input
-                  required
-                  maxLength="150"
-                  value={productForm.ten_san_pham}
-                  onChange={(event) => setProductForm({ ...productForm, ten_san_pham: event.target.value })}
-                  className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3"
-                />
-              </label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm font-medium text-slate-700">
-                  Danh mục
-                  <select
-                    required
-                    value={productForm.category_id}
-                    onChange={(event) => setProductForm({ ...productForm, category_id: event.target.value })}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3"
-                  >
-                    <option value="">Chọn danh mục</option>
-                    {categories.map((category) => (
-                      <option key={category.id} value={category.id}>{category.ten_danh_muc}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block text-sm font-medium text-slate-700">
-                  Giá bán (đ)
-                  <input
-                    required
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={productForm.gia_ban}
-                    onChange={(event) => setProductForm({ ...productForm, gia_ban: event.target.value })}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3"
-                  />
-                </label>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm font-medium text-slate-700">
-                  Đơn vị tính
-                  <input
-                    required
-                    maxLength="20"
-                    value={productForm.don_vi_tinh}
-                    onChange={(event) => setProductForm({ ...productForm, don_vi_tinh: event.target.value })}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3"
-                  />
-                </label>
-                <label className="block text-sm font-medium text-slate-700">
-                  Trạng thái
-                  <select
-                    value={productForm.trang_thai}
-                    onChange={(event) => setProductForm({ ...productForm, trang_thai: event.target.value })}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3"
-                  >
-                    <option value="dang_ban">Đang bán</option>
-                    <option value="ngung_ban">Ngừng bán</option>
-                  </select>
-                </label>
-              </div>
-              <label className="block text-sm font-medium text-slate-700">
-                Mô tả
-                <textarea
-                  value={productForm.mo_ta}
-                  onChange={(event) => setProductForm({ ...productForm, mo_ta: event.target.value })}
-                  className="mt-1 min-h-20 w-full rounded-lg border border-slate-300 p-3"
-                />
-              </label>
-              <label className="block text-sm font-medium text-slate-700">
-                Ảnh sản phẩm (JPG, PNG, WEBP tối đa 5 MB)
-                <input
-                  type="file"
-                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                  onChange={(event) => setProductImage(event.target.files?.[0] ?? null)}
-                  className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 p-2 text-sm"
-                />
-              </label>
-              <div className="flex flex-wrap gap-2">
-                <Button type="submit" disabled={savingProduct || categories.length === 0}>
-                  {savingProduct ? <LoadingSpinner label="Đang lưu sản phẩm" className="mr-2" /> : null}
-                  {savingProduct ? 'Đang lưu...' : editingProductId ? 'Lưu sản phẩm' : 'Tạo sản phẩm'}
-                </Button>
-                {editingProductId && (
-                  <Button variant="secondary" onClick={resetProductForm}>Hủy sửa</Button>
+              <Button
+                onClick={() => {
+                  setEditingProductId(null)
+                  setProductForm(emptyProduct)
+                  setProductImage(null)
+                  setProductDrawerOpen(true)
+                }}
+              >
+                + Thêm sản phẩm
+              </Button>
+            </div>
+            <div className="dashboard-panel overflow-x-auto rounded-2xl bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">Sản phẩm</h2>
+                  <p className="mt-1 text-sm text-slate-600">Bật/tắt trạng thái và sửa nhanh ngay tại danh sách.</p>
+                </div>
+                {selectedProductIds.length > 0 && (
+                  <div className="admin-bulk-toolbar" aria-live="polite">
+                    <span className="mr-1 text-sm font-semibold text-slate-800">
+                      Đã chọn {selectedProductIds.length}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      disabled={busyItem !== null}
+                      loading={busyItem === 'bulk-products'}
+                      onClick={() => setSelectedProductsStatus(true)}
+                    >
+                      Bật bán đã chọn
+                    </Button>
+                    <Button
+                      variant="danger"
+                      disabled={busyItem !== null}
+                      loading={busyItem === 'bulk-products'}
+                      onClick={() => setSelectedProductsStatus(false)}
+                    >
+                      Tạm ẩn đã chọn
+                    </Button>
+                  </div>
                 )}
               </div>
-            </form>
-
-            <div className="dashboard-panel overflow-x-auto rounded-2xl bg-white">
               <table className="mobile-card-table min-w-full divide-y divide-slate-100 text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
+                    <th className="px-3 py-3">
+                      <label className="table-select-label" aria-label="Chọn tất cả sản phẩm trên trang">
+                        <input
+                          type="checkbox"
+                          checked={products.length > 0 && products.every((product) => selectedProductIds.includes(product.id))}
+                          onChange={(event) => setSelectedProductIds(
+                            event.target.checked ? products.map((product) => product.id) : [],
+                          )}
+                        />
+                      </label>
+                    </th>
                     <th className="px-4 py-3">Sản phẩm</th>
                     <th className="px-4 py-3">Danh mục</th>
                     <th className="px-4 py-3">Giá</th>
@@ -472,6 +524,19 @@ function AdminProductsPage() {
                 <tbody className="divide-y divide-slate-100">
                   {products.map((product) => (
                     <tr key={product.id}>
+                      <td data-label="Chọn" className="px-3 py-3">
+                        <label className="table-select-label" aria-label={`Chọn ${product.ten_san_pham}`}>
+                          <input
+                            type="checkbox"
+                            checked={selectedProductIds.includes(product.id)}
+                            onChange={(event) => setSelectedProductIds((current) =>
+                              event.target.checked
+                                ? [...current, product.id]
+                                : current.filter((id) => id !== product.id),
+                            )}
+                          />
+                        </label>
+                      </td>
                       <td data-label="Sản phẩm" className="px-4 py-4">
                         <p className="font-semibold text-slate-900">{product.ten_san_pham}</p>
                         {product.hinh_anh_dai_dien && (
@@ -479,7 +544,7 @@ function AdminProductsPage() {
                             href={product.hinh_anh_dai_dien}
                             target="_blank"
                             rel="noreferrer"
-                            className="mt-1 inline-block text-xs text-green-800 underline"
+                            className="mt-1 inline-flex min-h-11 items-center rounded-lg px-3 text-xs font-semibold text-green-900 underline hover:bg-green-50"
                           >
                             Xem ảnh
                           </a>
@@ -490,18 +555,26 @@ function AdminProductsPage() {
                         {Number(product.gia_ban).toLocaleString('vi-VN')} đ / {product.don_vi_tinh}
                       </td>
                       <td data-label="Trạng thái" className="px-4 py-4">
-                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${product.trang_thai === 'dang_ban' ? 'bg-green-100 text-green-950' : 'bg-slate-200 text-slate-800'}`}>
-                          {product.trang_thai === 'dang_ban'
+                        <div className="grid justify-items-start gap-1">
+                          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${product.trang_thai === 'dang_ban' ? 'bg-green-100 text-green-950' : 'bg-slate-200 text-slate-800'}`}>
+                            {product.trang_thai === 'dang_ban'
                             ? <CircleCheck size={14} aria-hidden="true" />
                             : <CircleX size={14} aria-hidden="true" />}
-                          {product.trang_thai === 'dang_ban' ? 'Đang bán' : 'Ngừng bán'}
-                        </span>
+                            {product.trang_thai === 'dang_ban' ? 'Đang bán' : 'Ngừng bán'}
+                          </span>
+                          <StatusSwitch
+                            checked={product.trang_thai === 'dang_ban'}
+                            label={`${product.trang_thai === 'dang_ban' ? 'Tạm ẩn' : 'Bật bán'} ${product.ten_san_pham}`}
+                            disabled={busyItem !== null}
+                            onChange={(isActive) => setProductStatus(product, isActive)}
+                          />
+                        </div>
                       </td>
                       <td data-label="Thao tác" className="px-4 py-4">
-                        <div className="flex gap-2">
-                          <Button variant="secondary" onClick={() => editProduct(product)}>Sửa</Button>
+                        <div className="flex flex-wrap gap-2">
+                          <Button variant="secondary" onClick={() => editProduct(product)}>Sửa nhanh</Button>
                           <Button
-                            variant="secondary"
+                            variant="danger"
                             onClick={() => deleteProduct(product)}
                             disabled={busyItem !== null}
                           >
@@ -512,12 +585,24 @@ function AdminProductsPage() {
                     </tr>
                   ))}
                   {products.length === 0 && (
-                    <tr className="mobile-table-empty"><td colSpan="5" className="px-4 py-8 text-center text-slate-500">Chưa có sản phẩm.</td></tr>
+                    <tr className="mobile-table-empty"><td colSpan="6" className="px-4 py-8 text-center text-slate-500">Chưa có sản phẩm.</td></tr>
                   )}
                 </tbody>
               </table>
             </div>
           </section>
+          <AdminProductDrawer
+            open={productDrawerOpen}
+            onClose={resetProductForm}
+            categories={categories}
+            productForm={productForm}
+            setProductForm={setProductForm}
+            productImage={productImage}
+            setProductImage={setProductImage}
+            editingProductId={editingProductId}
+            saving={savingProduct}
+            onSubmit={submitProduct}
+          />
         </div>
       )}
     </section>
